@@ -1,0 +1,42 @@
+*-----------------------------------------------------------------
+* Title: Smart Parking Entry System
+* Target: Motorola 68000
+* Description: Automated parking entry control with capacity tracking
+*-----------------------------------------------------------------
+
+ORG $1000
+
+INPUT_PORT EQU $00FF0000 ; Base address for reading sensors
+OUTPUT_PORT EQU $00FF0002 ; Base address for 
+MAX_CAPACITY EQU 5 ; Maximum capacity for the number of vehicles
+
+
+START:
+        move.w #MAX_CAPACITY, d1 ; Saves capacity value in the d1 register
+        BSR RESET ; Initalise system to default state
+
+MAIN_LOOP:
+        BSR     CHECK_VEHICLE       ; Continuously check for arriving cars
+        BRA     MAIN_LOOP
+        
+
+
+
+
+
+
+
+; ---METADATA--- do not write below here
+; {
+;     "version": 2,
+;     "description": "",
+;     "name": "Smart Parking Entry System",
+;     "language": "M68K",
+;     "createdAt": 1793798844909,
+;     "updatedAt": 1793799953187,
+;     "testcases": [],
+;     "id": "LAouEtJ",
+;     "entry": "main.m68k",
+;     "settings": {},
+;     "files": {}
+; }
