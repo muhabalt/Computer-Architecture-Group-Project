@@ -4,26 +4,62 @@
 * Description: Automated parking entry control with capacity tracking
 *-----------------------------------------------------------------
 
-ORG $1000
+        ORG     $1000
 
-INPUT_PORT EQU $00FF0000 ; Base address for reading sensors
-OUTPUT_PORT EQU $00FF0002 ; Base address for 
-MAX_CAPACITY EQU 5 ; Maximum capacity for the number of vehicles
+INPUT_PORT   EQU $00FF0000      ; Base address for reading sensors
+OUTPUT_PORT  EQU $00FF0002      ; Base address for driving outputs
+MAX_CAPACITY EQU 5              ; Maximum capacity for the number of vehicles
 
+BIT_VEH      EQU 0              ; Input bit 0 = vehicle detected
+BIT_ENTRY    EQU 1              ; Input bit 1 = entry requested
 
 START:
-        move.w #MAX_CAPACITY, d1 ; Saves capacity value in the d1 register
-        BSR RESET ; Initalise system to default state
+        MOVE.W  #MAX_CAPACITY,D1    ; D1 = remaining capacity
+        BSR     SYS_RESET           ; Initialise system to default state
 
 MAIN_LOOP:
         BSR     CHECK_VEHICLE       ; Continuously check for arriving cars
         BRA     MAIN_LOOP
-        
 
+*-----------------------------------------------------------------
+* SYS_RESET (placeholderO temp
+* Puts the two input flags into their default state (0)
+*-----------------------------------------------------------------
+SYS_RESET:
+        CLR.L   D2                  ; D2 = entry request flag
+        CLR.L   D3                  ; D3 = vehicle detected flag
+        RTS
 
+*-----------------------------------------------------------------
+* CHECK_VEHICLE  
+* Reads the input port once, then sets:
+*   D3 = 1 if a vehicle is at the entrance, otherwise 0
+*   D2 = 1 if a vehicle is present AND entry is requested
+*-----------------------------------------------------------------
+CHECK_VEHICLE:
+        CLR.L   D2                  ; Assume no entry request
+        CLR.L   D3                  ; Assume no vehicle
+        MOVE.B  INPUT_PORT,D0       ; Read the input port into D0
+        BTST    #BIT_VEH,D0         ; Is the vehicle bit set?
+        BEQ     VEH_DONE            ; No vehicle, nothing more to check
+        MOVEQ   #1,D3               ; Vehicle detected
+        BSR     CHECK_ENTRY         ; Check the request (D0 is passed in)
+VEH_DONE:
+        RTS
 
+*-----------------------------------------------------------------
+* CHECK_ENTRY  (task: Entry details)
+* Input:  D0 = copy of the input port
+* Output: D2 = 1 if the entry request bit is set, otherwise unchanged
+*-----------------------------------------------------------------
+CHECK_ENTRY:
+        BTST    #BIT_ENTRY,D0       ; Is the entry request bit set?
+        BEQ     ENT_DONE            ; No request
+        MOVEQ   #1,D2               ; Entry requested
+ENT_DONE:
+        RTS
 
-
+        END     START
 
 
 ; ---METADATA--- do not write below here
