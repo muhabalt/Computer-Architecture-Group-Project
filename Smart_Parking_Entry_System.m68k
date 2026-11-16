@@ -1,6 +1,6 @@
 *-----------------------------------------------------------------
 * Title: Smart Parking Entry System
-* Target: Motorola 68000
+* Target: Motorola 68k
 * Description: Automated parking entry control with capacity tracking
 *-----------------------------------------------------------------
 
@@ -19,10 +19,11 @@ START:
 
 MAIN_LOOP:
         BSR     CHECK_VEHICLE       ; Continuously check for arriving cars
-        BRA     MAIN_LOOP
+        BSR     EVALUATE_ACCESS     ; Process inputs, check capacity, and drive outputs
+        BRA     MAIN_LOOP           ; Loop back to keep listening
 
 *-----------------------------------------------------------------
-* SYS_RESET (placeholderO temp
+* SYS_RESET
 * Puts the two input flags into their default state (0)
 *-----------------------------------------------------------------
 SYS_RESET:
@@ -48,7 +49,7 @@ VEH_DONE:
         RTS
 
 *-----------------------------------------------------------------
-* CHECK_ENTRY  (task: Entry details)
+* CHECK_ENTRY
 * Input:  D0 = copy of the input port
 * Output: D2 = 1 if the entry request bit is set, otherwise unchanged
 *-----------------------------------------------------------------
@@ -56,8 +57,44 @@ CHECK_ENTRY:
         BTST    #BIT_ENTRY,D0       ; Is the entry request bit set?
         BEQ     ENT_DONE            ; No request
         MOVEQ   #1,D2               ; Entry requested
+        RTS
+
 ENT_DONE:
         RTS
+
+EVALUATE_ACCESS:
+        CMPI.W  #1, D3              ; Is vehicle present?
+        BNE     EVAL_DONE
+        CMPI.W  #1, D2              ; Is entry requested?
+        BNE     EVAL_DONE
+
+        ; Both conditions met, check capacity stored in D1
+        CMPI.W  #0, D1
+        BLE     PARK_FULL           ; If spaces <= 0, park is full
+
+        ; --- GRANT ACCESS ---
+        SUBQ.W  #1, D1              ; Decrement remaining capacity
+        MOVE.B  #%00000011, OUTPUT_PORT ; Open barrier & turn on green LED
+        BSR     DELAY               ; Wait for car to pass
+        MOVE.B  #$00, OUTPUT_PORT   ; Close barrier / reset output
+        BRA     EVAL_DONE
+
+PARK_FULL:
+        ; --- DENY ACCESS ---
+        MOVE.B  #%00000100, OUTPUT_PORT ; Turn on red/full LED indicator
+        BSR     DELAY               ; Show indicator briefly
+        MOVE.B  #$00, OUTPUT_PORT   ; Clear outputs
+
+EVAL_DONE:
+        RTS                         ; Return from EVALUATE_ACCESS subroutine
+
+DELAY:
+        MOVE.L  #5000, D4          ; Load a large value into D4 to create a delay counter
+
+DELAY_LOOP:
+        SUBQ.L  #1, D4              ; Decrement the delay counter
+        BNE     DELAY_LOOP          ; Keep looping until D4 reaches zero
+        RTS                         ; Return from delay subroutine
 
         END     START
 
