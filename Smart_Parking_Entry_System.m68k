@@ -4,95 +4,97 @@
 * Description: Automated parking entry control with capacity tracking
 *-----------------------------------------------------------------
 
-        ORG     $1000
+        ORG     $1000
 
-INPUT_PORT   EQU $00FF0000      ; Base address for reading sensors
-OUTPUT_PORT  EQU $00FF0002      ; Base address for driving outputs
-MAX_CAPACITY EQU 5              ; Maximum capacity for the number of vehicles
+INPUT_PORT   EQU $00FF0000      ; Base address for reading sensors
+OUTPUT_PORT  EQU $00FF0002      ; Base address for driving outputs
+MAX_CAPACITY EQU 5              ; Maximum capacity for the number of vehicles
 
-BIT_VEH      EQU 0              ; Input bit 0 = vehicle detected
-BIT_ENTRY    EQU 1              ; Input bit 1 = entry requested
-BIT_LOW_SPACE EQU 4             ; Output bit 4 controls warning
+BIT_VEH      EQU 0              ; Input bit 0 = vehicle detected
+BIT_ENTRY    EQU 1              ; Input bit 1 = entry requested
+BIT_LOW_SPACE EQU 4             ; Output bit 4 controls warning
 
 START:
-        MOVE.W  #MAX_CAPACITY,D1    ; D1 = remaining capacity
-        BSR     SYS_RESET           ; Initialise system to default state
+        MOVE.W  #MAX_CAPACITY,D1    ; D1 = remaining capacity
+        BSR     SYS_RESET           ; Initialise system to default state
 
 MAIN_LOOP:
-        BSR     CHECK_VEHICLE       ; Continuously check for arriving cars
-        BSR     EVALUATE_ACCESS     ; Process inputs, check capacity, and drive outputs
-        BRA     MAIN_LOOP           ; Loop back to keep listening
+        BSR     CHECK_VEHICLE       ; Continuously check for arriving cars
+        BSR     EVALUATE_ACCESS     ; Process inputs, check capacity, and drive outputs
+        BRA     MAIN_LOOP           ; Loop back to keep listening
 
 *-----------------------------------------------------------------
 * SYS_RESET
 * Puts the two input flags into their default state (0)
 *-----------------------------------------------------------------
 SYS_RESET:
-        CLR.L   D2                  ; D2 = entry request flag
-        CLR.L   D3                  ; D3 = vehicle detected flag
-        RTS
+        CLR.L   D2                  ; D2 = entry request flag
+        CLR.L   D3                  ; D3 = vehicle detected flag
+        MOVE.W  #5,D1
+        MOVE.W  D1,$00FF0002
+        RTS
 
 *-----------------------------------------------------------------
-* CHECK_VEHICLE  
+* CHECK_VEHICLE  
 * Reads the input port once, then sets:
-*   D3 = 1 if a vehicle is at the entrance, otherwise 0
-*   D2 = 1 if a vehicle is present AND entry is requested
+*   D3 = 1 if a vehicle is at the entrance, otherwise 0
+*   D2 = 1 if a vehicle is present AND entry is requested
 *-----------------------------------------------------------------
 CHECK_VEHICLE:
-        CLR.L   D2                  ; Assume no entry request
-        CLR.L   D3                  ; Assume no vehicle
-        MOVE.B  INPUT_PORT,D0       ; Read the input port into D0
-        BTST    #BIT_VEH,D0         ; Is the vehicle bit set?
-        BEQ     VEH_DONE            ; No vehicle, nothing more to check
-        MOVEQ   #1,D3               ; Vehicle detected
-        BSR     CHECK_ENTRY         ; Check the request (D0 is passed in)
+        CLR.L   D2                  ; Assume no entry request
+        CLR.L   D3                  ; Assume no vehicle
+        MOVE.B  INPUT_PORT,D0       ; Read the input port into D0
+        BTST    #BIT_VEH,D0         ; Is the vehicle bit set?
+        BEQ     VEH_DONE            ; No vehicle, nothing more to check
+        MOVEQ   #1,D3               ; Vehicle detected
+        BSR     CHECK_ENTRY         ; Check the request (D0 is passed in)
 VEH_DONE:
-        RTS
+        RTS
 
 
 
 *-----------------------------------------------------------------
 * CHECK_ENTRY
-* Input:  D0 = copy of the input port
+* Input:  D0 = copy of the input port
 * Output: D2 = 1 if the entry request bit is set, otherwise unchanged
 *-----------------------------------------------------------------
 CHECK_ENTRY:
-        BTST    #BIT_ENTRY,D0       ; Is the entry request bit set?
-        BEQ     ENT_DONE            ; No request
-        MOVEQ   #1,D2               ; Entry requested
-        RTS
+        BTST    #BIT_ENTRY,D0       ; Is the entry request bit set?
+        BEQ     ENT_DONE            ; No request
+        MOVEQ   #1,D2               ; Entry requested
+        RTS
 
 ENT_DONE:
-        RTS
+        RTS
 
 EVALUATE_ACCESS:
-        CMPI.W  #1, D3              ; Is vehicle present?
-        BNE     EVAL_DONE
-        CMPI.W  #1, D2              ; Is entry requested?
-        BNE     EVAL_DONE
+        CMPI.W  #1, D3              ; Is vehicle present?
+        BNE     EVAL_DONE
+        CMPI.W  #1, D2              ; Is entry requested?
+        BNE     EVAL_DONE
 
-        ; Both conditions met, check capacity stored in D1
-        CMPI.W  #0, D1
-        BLE     PARK_FULL           ; If spaces <= 0, park is full
+        ; Both conditions met, check capacity stored in D1
+        CMPI.W  #0, D1
+        BLE     PARK_FULL           ; If spaces <= 0, park is full
 
-        ; --- GRANT ACCESS ---
-        SUBQ.W  #1, D1              ; Decrement remaining capacity
-        MOVE.B  #%00000011, OUTPUT_PORT ; Open barrier & turn on green LED
-        BSR     DELAY               ; Wait for car to pass
-        MOVE.B  #$00, OUTPUT_PORT   ; Close barrier / reset output
-        BRA     EVAL_DONE
+        ; --- GRANT ACCESS ---
+        SUBQ.W  #1, D1              ; Decrement remaining capacity
+        MOVE.B  #%00000011, OUTPUT_PORT ; Open barrier & turn on green LED
+        BSR     DELAY               ; Wait for car to pass
+        MOVE.B  #$00, OUTPUT_PORT   ; Close barrier / reset output
+        BRA     EVAL_DONE
 
 PARK_FULL:
-        ; --- DENY ACCESS ---
-        MOVE.B  #%00000100, OUTPUT_PORT ; Turn on red/full LED indicator
-        BSR     DELAY               ; Show indicator briefly
-        MOVE.B  #$00, OUTPUT_PORT   ; Clear outputs
+        ; --- DENY ACCESS ---
+        MOVE.B  #%00000100, OUTPUT_PORT ; Turn on red/full LED indicator
+        BSR     DELAY               ; Show indicator briefly
+        MOVE.B  #$00, OUTPUT_PORT   ; Clear outputs
 
 EVAL_DONE:
-        RTS                         ; Return from EVALUATE_ACCESS subroutine
+        RTS                         ; Return from EVALUATE_ACCESS subroutine
 
 DELAY:
-        MOVE.L  #5000, D4          ; Load a large value into D4 to create a delay counter
+        MOVE.L  #5000, D4          ; Load a large value into D4 to create a delay counter
 
 
 
@@ -102,29 +104,44 @@ DELAY:
 *-----------------------------------------------------------------
 
 CHECK_LOW_SPACE:
+CMP.W   #2,D1               ; Compare capacity with 2
+        BLE     LOW_SPACE_WARNING   ; Branch if D1 <= 2
 
-        CMP.W   #2,D1               ; Compare capacity with 2
-        BLE     LOW_SPACE_WARNING   ; Branch if D1 <= 2
-
-        BCLR    #BIT_LOW_SPACE,OUTPUT_PORT     ; Switch warning OFF
-        BRA     LOW_SPACE_DONE
+        BCLR    #BIT_LOW_SPACE,OUTPUT_PORT     ; Switch warning OFF
+        BRA     LOW_SPACE_DONE
 
 
 LOW_SPACE_WARNING:
 
-        BSET    #BIT_LOW_SPACE,OUTPUT_PORT ; Switch warning ON
+        BSET    #BIT_LOW_SPACE,OUTPUT_PORT ; Switch warning ON
 
 LOW_SPACE_DONE:
-        RTS                         ; Return to main loop
+        RTS                         ; Return to main loop
+
+LOOP:
+    MOVE.B  $00FF0000,D0
+
+    BTST    #7,D0
+    BEQ     SYS_RESET
+
+    TST.W   D1
+    BMI     SAFETY
+
+    MOVE.W  D1,$00FF0002
+    BRA     LOOP
+
+SAFETY:
+    CLR.W   D1
+    MOVE.W  D1,$00FF0002
+    BRA     LOOP
 
 
 DELAY_LOOP:
-        SUBQ.L  #1, D4              ; Decrement the delay counter
-        BNE     DELAY_LOOP          ; Keep looping until D4 reaches zero
-        RTS                         ; Return from delay subroutine
+        SUBQ.L  #1, D4              ; Decrement the delay counter
+        BNE     DELAY_LOOP          ; Keep looping until D4 reaches zero
+        RTS                         ; Return from delay subroutine
 
-        END     START
-
+        END     START
 
 ; ---METADATA--- do not write below here
 ; {
