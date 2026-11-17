@@ -12,6 +12,7 @@ MAX_CAPACITY EQU 5              ; Maximum capacity for the number of vehicles
 
 BIT_VEH      EQU 0              ; Input bit 0 = vehicle detected
 BIT_ENTRY    EQU 1              ; Input bit 1 = entry requested
+BIT_LOW_SPACE EQU 4             ; Output bit 4 controls warning
 
 START:
         MOVE.W  #MAX_CAPACITY,D1    ; D1 = remaining capacity
@@ -47,6 +48,8 @@ CHECK_VEHICLE:
         BSR     CHECK_ENTRY         ; Check the request (D0 is passed in)
 VEH_DONE:
         RTS
+
+
 
 *-----------------------------------------------------------------
 * CHECK_ENTRY
@@ -90,6 +93,30 @@ EVAL_DONE:
 
 DELAY:
         MOVE.L  #5000, D4          ; Load a large value into D4 to create a delay counter
+
+
+
+*-----------------------------------------------------------------
+* CHECK_LOW_SPACE
+* Checks whether remaining parking spaces are 2 or fewer.
+*-----------------------------------------------------------------
+
+CHECK_LOW_SPACE:
+
+        CMP.W   #2,D1               ; Compare capacity with 2
+        BLE     LOW_SPACE_WARNING   ; Branch if D1 <= 2
+
+        BCLR    #BIT_LOW_SPACE,OUTPUT_PORT     ; Switch warning OFF
+        BRA     LOW_SPACE_DONE
+
+
+LOW_SPACE_WARNING:
+
+        BSET    #BIT_LOW_SPACE,OUTPUT_PORT ; Switch warning ON
+
+LOW_SPACE_DONE:
+        RTS                         ; Return to main loop
+
 
 DELAY_LOOP:
         SUBQ.L  #1, D4              ; Decrement the delay counter
