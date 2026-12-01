@@ -13,6 +13,8 @@ MAX_CAPACITY  EQU 5               ; Maximum capacity for the number of vehicles
 BIT_VEH       EQU 0               ; Input bit 0 = vehicle detected
 BIT_ENTRY     EQU 1               ; Input bit 1 = entry requested
 BIT_LOW_SPACE EQU 4               ; Output bit 4 controls warning
+BIT_EXIT EQU 2
+
 
 START:
         MOVE.W  #MAX_CAPACITY,D1    ; D1 = remaining capacity
@@ -127,6 +129,25 @@ SAFETY:
         CLR.W   D1
         MOVE.W  D1,$00FF0002
         BRA     LOOP
+
+
+CAR_EXIT:
+        MOVE.B  INPUT_PORT,D0       ; Read input port
+        BTST    #BIT_EXIT,D0        ; Check if car is leaving
+        BEQ     EXIT_DONE           ; No exit signal, return
+
+        CMP.W   #MAX_CAPACITY,D1    ; Is capacity already 5?
+        BGE     EXIT_DONE           ; Do not exceed maximum capacity
+
+        ADDQ.W  #1,D1               ; Increase available capacity
+
+        MOVE.B  #%00001000,OUTPUT_PORT ; Activate output bit 3
+        BSR     DELAY               ; Wait briefly
+
+        MOVE.B  #$00,OUTPUT_PORT    ; Reset output
+
+EXIT_DONE:
+        RTS
 
 DELAY_LOOP:
         SUBQ.L  #1,D4               ; Decrement the delay counter
