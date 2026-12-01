@@ -1,108 +1,257 @@
 ;-----------------------------------------------------------------
 ; Title: Smart Parking Entry System
 ; Target: Motorola 68k
-; Description: Automated parking entry control with capacity tracking
+; Description: Automated parking entry/exit with capacity tracking,
+;              low-space warning, safety guard, and console UI
 ;-----------------------------------------------------------------
 
         ORG     $1000
 
-INPUT_PORT    EQU $00FF0000       ; Base address for reading sensors
-OUTPUT_PORT   EQU $00FF0002       ; Base address for driving outputs
-MAX_CAPACITY  EQU 5               ; Maximum capacity for the number of vehicles
+INPUT_PORT      EQU $00FF0000       ; Base address for reading sensors
+OUTPUT_PORT     EQU $00FF0002       ; Base address for driving outputs
+MAX_CAPACITY    EQU 5               ; Maximum free spaces (capacity = 5)
+LOW_SPACE_LIMIT EQU 2               ; Low-space warning threshold (D7 <= 2)
 
-BIT_VEH       EQU 0               ; Input bit 0 = vehicle detected
-BIT_ENTRY     EQU 1               ; Input bit 1 = entry requested
-BIT_LOW_SPACE EQU 4               ; Output bit 4 controls warning
-BIT_EXIT EQU 2
+BIT_VEH         EQU 0               ; Input bit 0 = vehicle detected
+BIT_ENTRY       EQU 1               ; Input bit 1 = entry requested
+BIT_EXIT        EQU 2               ; Input bit 2 = car exit requested
+BIT_RESET       EQU 7               ; Input bit 7 = manual reset switch
+BIT_LOW_SPACE   EQU 4               ; Output bit 4 = low-space warning LED
 
+OUT_BARRIER     EQU %00000001       ; Output bit 0: barrier open
+OUT_GREEN       EQU %00000010       ; Output bit 1: green LED (entry)
+OUT_RED         EQU %00000100       ; Output bit 2: red LED (full)
+OUT_EXIT        EQU %00001000       ; Output bit 3: exit LED
+OUT_YELLOW      EQU %00010000       ; Output bit 4: yellow warning (<= 2 free)
+OUT_ERR         EQU %00100000       ; Output bit 5: error warning
 
 START:
-        MOVE.W  #MAX_CAPACITY,D1    ; D1 = remaining capacity
-        BSR     SYS_RESET           ; Initialise system to default state
+        MOVEQ   #MAX_CAPACITY,D7    ; D7 = remaining free spaces (starts at 5)
+        BSR     SYS_RESET           ; Initialise flags and print welcome banner
 
 MAIN_LOOP:
-        BSR     CHECK_VEHICLE       ; Continuously check for arriving cars
-        BSR     EVALUATE_ACCESS     ; Process inputs, check capacity, and drive outputs
+        BSR     SAFETY_GUARD        ; Keep D7 clamped to [0, 5]
+        BSR     READ_MENU_INPUT     ; Show options and read key into D5.B
+        BSR     CHECK_VEHICLE       ; Set D3 (vehicle) and D2 (entry request)
+        BSR     EVALUATE_ACCESS     ; Handle entry or park-full state
+        BSR     CAR_EXIT            ; Handle car exit (+1 free space)
+        BSR     CHECK_LOW_SPACE     ; Update low-space warning LED (bit 4)
         BRA     MAIN_LOOP           ; Loop back to keep listening
 
 ;-----------------------------------------------------------------
 ; SYS_RESET
-; Puts the two input flags into their default state (0)
+; Clears input flags and prints the initial welcome banner
 ;-----------------------------------------------------------------
 SYS_RESET:
         CLR.L   D2                  ; D2 = entry request flag
         CLR.L   D3                  ; D3 = vehicle detected flag
-        MOVE.W  #5,D1
-        MOVE.W  D1,$00FF0002
+        CLR.B   OUTPUT_PORT         ; Clear output port on startup
+
+        LEA     WELCOME_MSG,A1
+        MOVE.B  #13,D0
+        TRAP    #15
+        RTS
+
+;-----------------------------------------------------------------
+; SAFETY_GUARD
+; Ensures D7 stays within [0, MAX_CAPACITY]
+;-----------------------------------------------------------------
+SAFETY_GUARD:
+        TST.W   D7                  ; Check if free spaces < 0
+        BGE     CHECK_MAX_CAP
+
+        CLR.W   D7                  ; Clamp negative value to 0
+        MOVE.B  #OUT_ERR,OUTPUT_PORT
+        BSR     DELAY
+        CLR.B   OUTPUT_PORT
+        RTS
+
+CHECK_MAX_CAP:
+        CMP.W   #MAX_CAPACITY,D7    ; Check if free spaces > 5
+        BLE     GUARD_DONE
+        MOVE.W  #MAX_CAPACITY,D7    ; Clamp to MAX_CAPACITY
+
+GUARD_DONE:
+        RTS
+
+;-----------------------------------------------------------------
+; READ_MENU_INPUT
+; Prints menu and reads single key ('1', '2', '0') into D5.B
+;-----------------------------------------------------------------
+READ_MENU_INPUT:
+        LEA     MENU_MSG,A1
+        MOVE.B  #13,D0
+        TRAP    #15
+
+WAIT_KEY:
+        MOVE.B  #5,D0               ; Read character from console
+        TRAP    #15
+
+        ; Check D0.B first, then D1.B for simulator compatibility
+        MOVE.B  D0,D5
+        CMPI.B  #'1',D5
+        BEQ     DECODE_KEY
+        CMPI.B  #'2',D5
+        BEQ     DECODE_KEY
+        CMPI.B  #'0',D5
+        BEQ     DECODE_KEY
+
+        MOVE.B  D1,D5
+        CMPI.B  #'1',D5
+        BEQ     DECODE_KEY
+        CMPI.B  #'2',D5
+        BEQ     DECODE_KEY
+        CMPI.B  #'0',D5
+        BEQ     DECODE_KEY
+
+        ; Ignore carriage return ($0D), line feed ($0A), NUL ($00), space ($20)
+        CMPI.B  #$0D,D5
+        BEQ     WAIT_KEY
+        CMPI.B  #$0A,D5
+        BEQ     WAIT_KEY
+        CMPI.B  #$00,D5
+        BEQ     WAIT_KEY
+        CMPI.B  #$20,D5
+        BEQ     WAIT_KEY
+
+        ; Invalid character warning
+        MOVE.B  #OUT_ERR,OUTPUT_PORT
+        LEA     BAD_KEY_MSG,A1
+        BSR     PRINT_STATUS
+        BSR     DELAY
+        CLR.B   OUTPUT_PORT
+        CLR.B   D5
+        RTS
+
+DECODE_KEY:
+        LEA     CRLF,A1
+        MOVE.B  #13,D0
+        TRAP    #15
+
+        CMPI.B  #'1',D5
+        BNE     TRY_EXIT_KEY
+        MOVE.B  #%00000011,D5       ; Set vehicle (bit 0) + entry (bit 1)
+        RTS
+
+TRY_EXIT_KEY:
+        CMPI.B  #'2',D5
+        BNE     TRY_STATUS_KEY
+        MOVE.B  #%00000100,D5       ; Set exit bit (bit 2)
+        RTS
+
+TRY_STATUS_KEY:
+        CLR.B   D5                  ; View status only
         RTS
 
 ;-----------------------------------------------------------------
 ; CHECK_VEHICLE
-; Reads the input port once, then sets:
-;   D3 = 1 if a vehicle is at the entrance, otherwise 0
+; Sets:
+;   D3 = 1 if a vehicle is present, otherwise 0
 ;   D2 = 1 if a vehicle is present AND entry is requested
 ;-----------------------------------------------------------------
 CHECK_VEHICLE:
         CLR.L   D2                  ; Assume no entry request
         CLR.L   D3                  ; Assume no vehicle
-        MOVE.B  INPUT_PORT,D0       ; Read the input port into D0
-        BTST    #BIT_VEH,D0         ; Is the vehicle bit set?
-        BEQ     VEH_DONE            ; No vehicle, nothing more to check
+        MOVE.B  D5,D0               ; Copy decoded choice bits into D0
+        BTST    #BIT_VEH,D0         ; Is vehicle bit set?
+        BEQ     VEH_DONE
         MOVEQ   #1,D3               ; Vehicle detected
-        BSR     CHECK_ENTRY         ; Check the request (D0 is passed in)
+        BSR     CHECK_ENTRY         ; Check entry request bit
+
 VEH_DONE:
         RTS
 
 ;-----------------------------------------------------------------
 ; CHECK_ENTRY
-; Input:  D0 = copy of the input port
-; Output: D2 = 1 if the entry request bit is set, otherwise unchanged
+; Input:  D0 = copy of input/choice bits
+; Output: D2 = 1 if entry request bit is set, otherwise unchanged
 ;-----------------------------------------------------------------
 CHECK_ENTRY:
-        BTST    #BIT_ENTRY,D0       ; Is the entry request bit set?
-        BEQ     ENT_DONE            ; No request
+        BTST    #BIT_ENTRY,D0       ; Is entry request bit set?
+        BEQ     ENT_DONE
         MOVEQ   #1,D2               ; Entry requested
-        RTS
 
 ENT_DONE:
         RTS
 
+;-----------------------------------------------------------------
+; EVALUATE_ACCESS
+; Processes entry when D3=1 and D2=1; updates D7 and outputs
+;-----------------------------------------------------------------
 EVALUATE_ACCESS:
         CMPI.W  #1,D3               ; Is vehicle present?
         BNE     EVAL_DONE
         CMPI.W  #1,D2               ; Is entry requested?
         BNE     EVAL_DONE
 
-        ; Both conditions met, check capacity stored in D1
-        CMPI.W  #0,D1
+        CMPI.W  #0,D7               ; Any free spaces left?
         BLE     PARK_FULL           ; If spaces <= 0, park is full
 
         ; --- GRANT ACCESS ---
-        SUBQ.W  #1,D1               ; Decrement remaining capacity
-        MOVE.B  #%00000011,OUTPUT_PORT ; Open barrier & turn on green LED
-        BSR     DELAY               ; Wait for car to pass
-        MOVE.B  #$00,OUTPUT_PORT    ; Close barrier / reset output
+        SUBQ.W  #1,D7               ; Decrement free spaces in D7
+        MOVE.B  #(OUT_BARRIER+OUT_GREEN),D2
+        CMPI.W  #LOW_SPACE_LIMIT,D7
+        BGT     OUT_ENTRY_NOW
+        ORI.B   #OUT_YELLOW,D2
+
+OUT_ENTRY_NOW:
+        MOVE.B  D2,OUTPUT_PORT
+        LEA     ENTRY_MSG,A1
+        BSR     PRINT_STATUS
+        BSR     DELAY
+        CLR.B   OUTPUT_PORT
         BRA     EVAL_DONE
 
 PARK_FULL:
         ; --- DENY ACCESS ---
-        MOVE.B  #%00000100,OUTPUT_PORT ; Turn on red/full LED indicator
-        BSR     DELAY               ; Show indicator briefly
-        MOVE.B  #$00,OUTPUT_PORT    ; Clear outputs
+        MOVE.B  #(OUT_RED+OUT_YELLOW),OUTPUT_PORT
+        LEA     FULL_MSG,A1
+        BSR     PRINT_STATUS
+        BSR     DELAY
+        CLR.B   OUTPUT_PORT
 
 EVAL_DONE:
-        RTS                         ; Return from EVALUATE_ACCESS subroutine
+        RTS
 
-DELAY:
-        MOVE.L  #5000,D4            ; Load a large value into D4 to create a delay counter
+;-----------------------------------------------------------------
+; CAR_EXIT
+; Increments D7 by 1 when exit bit is set and D7 < MAX_CAPACITY
+;-----------------------------------------------------------------
+CAR_EXIT:
+        BTST    #BIT_EXIT,D5        ; Was exit selected?
+        BEQ     EXIT_DONE
+
+        CMP.W   #MAX_CAPACITY,D7    ; Already empty (5 free spaces)?
+        BGE     ALREADY_EMPTY
+
+        ADDQ.W  #1,D7               ; Free spaces + 1 (cars inside - 1)
+        MOVE.B  #OUT_EXIT,D2
+        CMPI.W  #LOW_SPACE_LIMIT,D7
+        BGT     OUT_EXIT_NOW
+        ORI.B   #OUT_YELLOW,D2
+
+OUT_EXIT_NOW:
+        MOVE.B  D2,OUTPUT_PORT
+        LEA     EXIT_MSG,A1
+        BSR     PRINT_STATUS
+        BSR     DELAY
+        CLR.B   OUTPUT_PORT
+        RTS
+
+ALREADY_EMPTY:
+        LEA     EMPTY_MSG,A1
+        BSR     PRINT_STATUS
+
+EXIT_DONE:
+        RTS
 
 ;-----------------------------------------------------------------
 ; CHECK_LOW_SPACE
-; Checks whether remaining parking spaces are 2 or fewer.
+; Checks whether remaining spaces (D7) are 2 or fewer
 ;-----------------------------------------------------------------
 CHECK_LOW_SPACE:
-        CMP.W   #2,D1               ; Compare capacity with 2
-        BLE     LOW_SPACE_WARNING   ; Branch if D1 <= 2
+        CMP.W   #LOW_SPACE_LIMIT,D7 ; Compare free spaces with 2
+        BLE     LOW_SPACE_WARNING   ; Branch if D7 <= 2
 
         BCLR    #BIT_LOW_SPACE,OUTPUT_PORT ; Switch warning OFF
         BRA     LOW_SPACE_DONE
@@ -111,62 +260,86 @@ LOW_SPACE_WARNING:
         BSET    #BIT_LOW_SPACE,OUTPUT_PORT ; Switch warning ON
 
 LOW_SPACE_DONE:
-        RTS                         ; Return to main loop
-
-LOOP:
-        MOVE.B  $00FF0000,D0
-
-        BTST    #7,D0
-        BEQ     SYS_RESET
-
-        TST.W   D1
-        BMI     SAFETY
-
-        MOVE.W  D1,$00FF0002
-        BRA     LOOP
-
-SAFETY:
-        CLR.W   D1
-        MOVE.W  D1,$00FF0002
-        BRA     LOOP
-
-
-CAR_EXIT:
-        MOVE.B  INPUT_PORT,D0       ; Read input port
-        BTST    #BIT_EXIT,D0        ; Check if car is leaving
-        BEQ     EXIT_DONE           ; No exit signal, return
-
-        CMP.W   #MAX_CAPACITY,D1    ; Is capacity already 5?
-        BGE     EXIT_DONE           ; Do not exceed maximum capacity
-
-        ADDQ.W  #1,D1               ; Increase available capacity
-
-        MOVE.B  #%00001000,OUTPUT_PORT ; Activate output bit 3
-        BSR     DELAY               ; Wait briefly
-
-        MOVE.B  #$00,OUTPUT_PORT    ; Reset output
-
-EXIT_DONE:
         RTS
 
+;-----------------------------------------------------------------
+; PRINT_STATUS
+; Prints message in A1, free spaces (D7), and cars inside (5 - D7)
+;-----------------------------------------------------------------
+PRINT_STATUS:
+        MOVE.L  A1,A2               ; Preserve status message pointer
+
+        LEA     CRLF,A1
+        MOVE.B  #13,D0
+        TRAP    #15
+
+        MOVE.L  A2,A1               ; Print status message
+        MOVE.B  #13,D0
+        TRAP    #15
+
+        LEA     FREE_MSG,A1
+        MOVE.B  #13,D0
+        TRAP    #15
+
+        CLR.L   D1
+        MOVE.W  D7,D1               ; Copy D7 to D1 for Task 3 print
+        MOVE.B  #3,D0
+        TRAP    #15
+
+        LEA     CRLF,A1
+        MOVE.B  #13,D0
+        TRAP    #15
+
+        LEA     INSIDE_MSG,A1
+        MOVE.B  #13,D0
+        TRAP    #15
+
+        CLR.L   D1
+        MOVE.W  #MAX_CAPACITY,D1
+        SUB.W   D7,D1               ; Cars inside = 5 - D7
+        MOVE.B  #3,D0
+        TRAP    #15
+
+        LEA     CRLF,A1
+        MOVE.B  #13,D0
+        TRAP    #15
+        RTS
+
+;-----------------------------------------------------------------
+; DELAY
+; Software timing loop using D4
+;-----------------------------------------------------------------
+DELAY:
+        MOVE.L  #5000,D4            ; Load delay counter
+
 DELAY_LOOP:
-        SUBQ.L  #1,D4               ; Decrement the delay counter
+        SUBQ.L  #1,D4               ; Decrement delay counter
         BNE     DELAY_LOOP          ; Keep looping until D4 reaches zero
-        RTS                         ; Return from delay subroutine
+        RTS
+
+;-----------------------------------------------------------------
+; STRINGS
+;-----------------------------------------------------------------
+WELCOME_MSG:    DC.B    "=========================================",$0D,$0A
+                DC.B    "  WELCOME TO THE SMART PARKING SYSTEM",$0D,$0A
+                DC.B    "  Max capacity: 5 cars",$0D,$0A
+                DC.B    "  Yellow LED turns on when <= 2 free",$0D,$0A
+                DC.B    "=========================================",$0D,$0A,0
+
+MENU_MSG:       DC.B    $0D,$0A,"Options:",$0D,$0A
+                DC.B    "  1 - Car enters (uses 1 space)",$0D,$0A
+                DC.B    "  2 - Car exits (frees 1 space)",$0D,$0A
+                DC.B    "  0 - View current status",$0D,$0A
+                DC.B    "Enter option: ",0
+
+ENTRY_MSG:      DC.B    "Car entered: barrier opened.",0
+FULL_MSG:       DC.B    "Car park FULL: entry denied.",0
+EXIT_MSG:       DC.B    "Car exited: barrier opened.",0
+EMPTY_MSG:      DC.B    "Car park is already empty (5 free spaces).",0
+IDLE_MSG:       DC.B    "Current parking status:",0
+BAD_KEY_MSG:    DC.B    "Invalid input: enter 1, 2, or 0.",0
+FREE_MSG:       DC.B    "Free spaces left: ",0
+INSIDE_MSG:     DC.B    "Cars inside: ",0
+CRLF:           DC.B    $0D,$0A,0
 
         END     START
-
-; ---METADATA--- do not write below here
-; {
-;     "version": 2,
-;     "description": "",
-;     "name": "Smart Parking Entry System",
-;     "language": "M68K",
-;     "createdAt": 1793798844909,
-;     "updatedAt": 1793799953187,
-;     "testcases": [],
-;     "id": "LAouEtJ",
-;     "entry": "main.m68k",
-;     "settings": {},
-;     "files": {}
-; }
