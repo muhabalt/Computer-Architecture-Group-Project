@@ -25,6 +25,25 @@ OUT_EXIT        EQU %00001000       ; Output bit 3: exit LED
 OUT_YELLOW      EQU %00010000       ; Output bit 4: yellow warning (<= 2 free)
 OUT_ERR         EQU %00100000       ; Output bit 5: error warning
 
+; Status indicator (circle) settings. Colors are written $00BBGGRR.
+COLOR_BLACK    EQU $00000000       ; Panel background
+COLOR_WHITE    EQU $00FFFFFF       ; Circle outline (also the default text color)
+COLOR_RED      EQU $000000FF       ; Circle color: car park full (entry denied)
+COLOR_ORANGE   EQU $0000A5FF       ; Circle color: low space warning (<= 2 free)
+COLOR_GREEN    EQU $0000FF00       ; Circle color: plenty of space (> 2 free)
+
+
+; The larger panel is cleared before drawing so the old indicator
+PANEL_LEFT      EQU 460
+PANEL_TOP       EQU 40
+PANEL_RIGHT     EQU 580
+PANEL_BOTTOM    EQU 160
+
+CIRCLE_LEFT     EQU 490             ; Square box 60 x 60 pixels = a smaller circle
+CIRCLE_TOP      EQU 70
+CIRCLE_RIGHT    EQU 550
+CIRCLE_BOTTOM   EQU 130
+
 START:
         MOVEQ   #MAX_CAPACITY,D7    ; D7 = remaining free spaces (starts at 5)
         BSR     SYS_RESET           ; Initialise flags and print welcome banner
@@ -82,6 +101,8 @@ READ_MENU_INPUT:
         LEA     MENU_MSG,A1
         MOVE.B  #13,D0
         TRAP    #15
+
+        BSR     DRAW_STATUS         ; Redraw status circle (menu has printed)
 
 WAIT_KEY:
         MOVE.B  #5,D0               ; Read character from console
@@ -264,10 +285,16 @@ LOW_SPACE_DONE:
 
 ;-----------------------------------------------------------------
 ; PRINT_STATUS
-; Prints message in A1, free spaces (D7), and cars inside (5 - D7)
+; Clears the previous screen, then prints the new message, free spaces
+; (D7), and cars inside (5 - D7). The status circle is redrawn afterwards.
 ;-----------------------------------------------------------------
 PRINT_STATUS:
         MOVE.L  A1,A2               ; Preserve status message pointer
+
+        ; Clear text and graphics from the previous status display.
+        MOVE.W  #$FF00,D1           ; Task 11: $FF00 clears the screen
+        MOVE.B  #11,D0
+        TRAP    #15
 
         LEA     CRLF,A1
         MOVE.B  #13,D0
@@ -303,6 +330,8 @@ PRINT_STATUS:
         LEA     CRLF,A1
         MOVE.B  #13,D0
         TRAP    #15
+
+        BSR     DRAW_STATUS         ; Task 11 clears graphics too, so restore the circle
         RTS
 
 ;-----------------------------------------------------------------
@@ -315,6 +344,62 @@ DELAY:
 DELAY_LOOP:
         SUBQ.L  #1,D4               ; Decrement delay counter
         BNE     DELAY_LOOP          ; Keep looping until D4 reaches zero
+        RTS
+
+;-----------------------------------------------------------------
+; DRAW_STATUS
+; The following lines of code were adapted from Cycle 2 Week 3 '8.1. Embedded Systems Design' Greenhouse_Moisture_Monitor
+; Draws the car park status as a circle on the output screen:
+;   GREEN circle  = > 2 free spaces (D7 > LOW_SPACE_LIMIT)
+;   ORANGE circle = <= 2 free spaces (0 < D7 <= LOW_SPACE_LIMIT)
+;   RED circle    = car park full (D7 <= 0)
+; Input:  D7 = free spaces
+;-----------------------------------------------------------------
+DRAW_STATUS:
+        MOVEM.L D0-D4,-(SP)         ; Save registers used by this subroutine
+
+        ; Blank the full indicator panel (black fill and outline)
+        MOVE.L  #COLOR_BLACK,D1
+        MOVE.B  #81,D0              ; Set fill color
+        TRAP    #15
+        MOVE.B  #80,D0              ; Set outline color (D1 is still black)
+        TRAP    #15
+        MOVE.L  #PANEL_LEFT,D1      ; Rectangle left edge
+        MOVE.L  #PANEL_TOP,D2       ; Rectangle top edge
+        MOVE.L  #PANEL_RIGHT,D3     ; Rectangle right edge
+        MOVE.L  #PANEL_BOTTOM,D4    ; Rectangle bottom edge
+        MOVE.B  #87,D0              ; Draw filled rectangle over the panel
+        TRAP    #15
+
+        ; Choose the circle color from the free spaces in D7
+        TST.W   D7                  ; Check if spaces <= 0
+        BLE     STATUS_IS_FULL
+        CMPI.W  #LOW_SPACE_LIMIT,D7 ; Check if spaces <= 2
+        BLE     STATUS_IS_LOW
+        MOVE.L  #COLOR_GREEN,D1    ; > 2 free spaces -> green
+        BRA     STATUS_DRAW
+
+STATUS_IS_LOW:
+        MOVE.L  #COLOR_ORANGE,D1   ; <= 2 free spaces -> orange
+        BRA     STATUS_DRAW
+
+STATUS_IS_FULL:
+        MOVE.L  #COLOR_RED,D1      ; Car park full -> red
+
+STATUS_DRAW:
+        MOVE.B  #81,D0              ; Set fill color
+        TRAP    #15
+        MOVE.L  #COLOR_WHITE,D1
+        MOVE.B  #80,D0              ; Set outline color (white = default text color)
+        TRAP    #15
+        MOVE.L  #CIRCLE_LEFT,D1
+        MOVE.L  #CIRCLE_TOP,D2
+        MOVE.L  #CIRCLE_RIGHT,D3
+        MOVE.L  #CIRCLE_BOTTOM,D4
+        MOVE.B  #88,D0              ; Draw filled ellipse (square box = circle)
+        TRAP    #15
+
+        MOVEM.L (SP)+,D0-D4         ; Restore registers
         RTS
 
 ;-----------------------------------------------------------------
